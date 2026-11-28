@@ -35,6 +35,9 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-tools
         with:
+          python: "true"   # inventory-service ruff
+          java: "true"     # order-service gradle compile
+          node: "true"     # payment-service tsc, www node --check
           yq: "true"
           helm: "true"
           kubescape: "true"

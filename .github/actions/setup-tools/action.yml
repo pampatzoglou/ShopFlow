@@ -6,6 +6,8 @@ description: >-
 inputs:
   task:        { description: Install go-task,     default: "true" }
   python:      { description: Install Python,      default: "false" }
+  java:        { description: Install Temurin JDK, default: "false" }
+  node:        { description: Install Node.js,     default: "false" }
   yq:          { description: Install yq (go),     default: "false" }
   helm:        { description: Install helm,        default: "false" }
   kubectl:     { description: Install kubectl,     default: "false" }
@@ -33,6 +35,20 @@ runs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: 3.12.16         # devbox.json: python@3.12
+
+    # The runner's default JDK (25) is newer than the Kotlin/Gradle toolchain supports.
+    - name: Install Java
+      if: inputs.java == 'true'
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: 21.0.12           # devbox.json: temurin-bin-21@21.0
+
+    - name: Install Node.js
+      if: inputs.node == 'true'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 22.23.5           # devbox.json: nodejs@22
 
     - name: Install helm
       if: inputs.helm == 'true'
