@@ -59,8 +59,8 @@ runs:
         username: ${{ inputs.registry-username }}
         password: ${{ inputs.registry-password }}
 
-    # Same scheme as `task publish`: :main for the dev clusters, :sha-<full commit> for
-    # promote:prod to pin. Off the default branch only the sha tag applies.
+    # Tags: :main for the dev clusters, :sha-<full commit> to trace an image to its commit
+    # (prod pins by digest instead). Off the default branch only the sha tag applies.
     - id: meta
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
       with:

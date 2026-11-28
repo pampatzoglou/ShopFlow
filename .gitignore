@@ -21,3 +21,6 @@ __pycache__/
 
 # kind kubeconfig export for host-side tools (`task cluster:kubeconfig`): admin credentials
 .kube/
+
+# go-task checksum cache (sources/generates), one per Taskfile directory
+.task/checksum

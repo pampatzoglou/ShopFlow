@@ -1,0 +1,40 @@
+version: "3"
+
+# www: static nginx serving the shell and the service micro frontends (ui/<svc>/). Runs here or
+# from the repo root as `task www:<task>`. Shared build/template/lint:deploy come from
+# .task/service.yaml, run from the repo root. Local only: never pushed to the registry or
+# deployed by ArgoCD.
+
+includes:
+  service:
+    taskfile: ../.task/service.yaml
+    dir: ..
+    flatten: true
+    vars: { SERVICE: www, SERVICE_DIR: www }
+
+tasks:
+  # Plain file server, no nginx: fine for editing the shell and MFEs. API calls go to GATEWAY
+  # (the kind ingress), which must allow this origin; behind the gateway (task deploy:www) the shell
+  # and the APIs share one origin.
+  serve:
+    desc: "Serve the shell + micro frontends on http://localhost:PORT (no nginx)"
+    vars:
+      PORT: '{{.PORT | default "8080"}}'
+      GATEWAY: '{{.GATEWAY | default "http://localhost:30080"}}'
+    cmds:
+      - 'echo "http://localhost:{{.PORT}}/?gateway={{.GATEWAY}}"'
+      - python3 -m http.server {{.PORT}} --bind 127.0.0.1
+
+  # Syntax only: there is no bundler or linter configured for the shell yet.
+  lint:code:
+    desc: Syntax-check the shell and micro frontend modules (node --check)
+    cmds:
+      - for: { var: MODULES, split: "\n" }
+        cmd: node --check {{.ITEM}}
+    vars:
+      MODULES:
+        sh: find . -name '*.js' -not -path './chart/*' | sort
+
+  lint:
+    desc: Lint www (JS syntax + Dockerfile/chart/manifests)
+    deps: [lint:code, lint:deploy]

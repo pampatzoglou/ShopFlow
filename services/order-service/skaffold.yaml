@@ -1,0 +1,43 @@
+# Local inner loop for order-service against the kind cluster (task cluster:up). Run from the repo
+# root via `task dev MODULE=order-service`, or standalone here with `skaffold dev`.
+# Paths are relative to this directory; `chart` is a symlink to deploy/charts/order-service.
+# Keep `deploy.kubeContext: kind-shopflow`: skaffold must never deploy to the current
+# kubectl context (which may be a platform cluster).
+apiVersion: skaffold/v4beta14
+kind: Config
+metadata:
+  name: order-service
+build:
+  local:
+    push: false
+    useBuildkit: true
+  artifacts:
+    - image: order-service
+      context: .
+      docker:
+        dockerfile: Dockerfile
+        target: develop
+      # No sync: Kotlin needs a recompile, so source edits trigger a rebuild. The
+      # dependency layer stays cached, so only the bootJar step reruns.
+deploy:
+  kubeContext: kind-shopflow
+  # Helm deployer (not render + kubectl): a real release, so `helm test` and `helm list` work.
+  helm:
+    releases:
+      - name: order-service
+        chartPath: chart
+        namespace: shopflow
+        skipTests: true
+        valuesFiles:
+          - chart/values.yaml
+          - chart/defaults/values.yaml
+          - chart/local/values.yaml
+        setValueTemplates:
+          image.repository: "{{.IMAGE_REPO_order_service}}"
+          image.tag: "{{.IMAGE_TAG_order_service}}"
+portForward:
+  - resourceType: service
+    resourceName: order-service
+    namespace: shopflow
+    port: 8080
+    localPort: 8081

@@ -1,0 +1,43 @@
+# Local inner loop for www against the kind cluster (task cluster:up). Run from the repo root
+# via `task dev MODULE=www`, or standalone here with `skaffold dev`.
+# Paths are relative to this directory; `chart` is a symlink to deploy/charts/www.
+# Keep `deploy.kubeContext: kind-shopflow`: skaffold must never deploy to the current
+# kubectl context (which may be a platform cluster).
+apiVersion: skaffold/v4beta14
+kind: Config
+metadata:
+  name: www
+build:
+  local:
+    push: false
+    useBuildkit: true
+  artifacts:
+    - image: www
+      context: .
+      docker:
+        dockerfile: Dockerfile
+        target: develop
+      # nginx serves straight from disk, so synced files are live on the next request.
+      # nginx.conf changes need a rebuild (no sync rule).
+      sync:
+        manual:
+          - src: "*.html"
+            dest: /usr/share/nginx/html
+          - src: "*.js"
+            dest: /usr/share/nginx/html
+          - src: "*.css"
+            dest: /usr/share/nginx/html
+          - src: "ui/**"
+            dest: /usr/share/nginx/html
+deploy:
+  kubeContext: kind-shopflow
+  # Helm deployer (not render + kubectl): a real release, so `helm test` and `helm list` work.
+  helm:
+    releases:
+      - name: www
+        chartPath: chart
+        namespace: shopflow
+        skipTests: true
+        setValueTemplates:
+          image.repository: "{{.IMAGE_REPO_www}}"
+          image.tag: "{{.IMAGE_TAG_www}}"

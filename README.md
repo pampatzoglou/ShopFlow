@@ -22,14 +22,16 @@ that CI also runs end to end. The original challenge brief is in
 ## Quick start
 
 ```bash
-task deploy    # kind cluster → Istio → shopflow-infra umbrella → dashboards → services
-task test      # E2E suite, then the k6 load test, through the gateway
+task deploy:all   # deploy:infra (kind → Istio → shopflow-infra → dashboards), then every workload
+task test         # E2E suite, then the k6 load test, through the gateway
 ```
 
-`task deploy` converges an existing cluster, so it is also the upgrade command. Then:
+`task deploy:all` converges an existing cluster, so re-running it upgrades everything; for
+everyday code changes `task deploy` redeploys the workloads only. Then:
 
 | URL | |
 |---|---|
+| `http://localhost:30080/` | web shell with the services' micro frontends (`www/`, local only) |
 | `http://localhost:30080/<service>/…` | `order-service`, `payment-service`, `inventory-service` ([API](docs/api.md)) |
 | `http://localhost:30080/grafana` | Grafana, no login; dashboards in the ShopFlow folder |
 | `http://localhost:30080/kafka` | Kafka UI |
@@ -38,12 +40,16 @@ Everyday tasks (`task --list` has them all):
 
 | Task | |
 |---|---|
-| `task dev` | skaffold watch loop (`MODULE=<service>` for one) |
-| `task run` / `task undeploy` | deploy / remove the services only |
+| `task deploy` | rebuild and redeploy every workload (services + www), infra untouched |
+| `task deploy:infra` | cluster + Istio + shopflow-infra + dashboards only |
+| `task deploy:<workload>` / `dev:<workload>` / `undeploy:<workload>` | one workload (`order-service`, `payment-service`, `inventory-service`, `www`; short: `order`, `payment`, `inventory`): deploy once / watch loop / remove |
+| `task dev` / `task undeploy` | watch loop / remove for all workloads at once |
+| `task <svc>:build` / `<svc>:test` / `<svc>:lint` | one service's image, unit tests, lint (short: `order:`, `payment:`, `inventory:`; also `www:`) |
+| `task test:unit` | every service's unit tests (no cluster needed) |
 | `task test:e2e` / `task test:k6s` | one suite (`K6_PROFILE=smoke` for a 30 s k6 run) |
 | `task lint` | hadolint, helm lint, kubescape, dashboards, toolchain parity |
 | `task status` | pods, Helm releases, routes, warning events |
-| `task destroy` | delete the cluster, its port-forwards, built images and generated files: back to before `task deploy` |
+| `task destroy` | delete the cluster, its port-forwards, built images and generated files: back to before `task deploy:all` |
 
 All cluster tasks only ever target the local kind context (`kind-shopflow`) and refuse
 anything else.
@@ -51,16 +57,25 @@ anything else.
 ## Repository layout
 
 ```
-services/<service>/     source + Dockerfile (base → build → develop | production)
+services/<service>/     source + Dockerfile (base → build → develop | production), plus:
+  Taskfile.yaml           language tasks (test, lint:code); includes .task/service.yaml
+  skaffold.yaml           local build + deploy of this service (`skaffold dev` works here too)
+  chart -> deploy/charts/<service>     symlinks for convenience; excluded from the image
+  ui    -> www/ui/<service>
+www/                    web shell (nginx, local kind only): index.html + shell.js load each
+                        service's micro frontend from ui/<service>/; Dockerfile, skaffold.yaml
 deploy/charts/<svc>/    service Helm charts; values.yaml → defaults/ → dev|prod|local/
+deploy/charts/www/      minimal chart for the shell (Deployment, Service, VirtualService, authz)
 deploy/local/           kind config, Istio (istioctl) and the shopflow-infra umbrella chart
 deploy/dashboards/      GrafanaDashboard custom resources
 deploy/argo/            ArgoCD ApplicationSet: services × dev/prod clusters
 e2e/                    pytest E2E suite (through the gateway)
 .k6s/                   k6 load test
-.github/                CI, release/promotion and devbox-update workflows
-scripts/                helpers called by tasks (version parity, promotion, change detection)
-skaffold.yaml           local build + deploy of the services
+.github/                CI (lint, build + push images on main, E2E), Promote (manual) and
+                        devbox-update workflows
+scripts/                helpers called by tasks (CI/devcontainer tool-version parity)
+skaffold.yaml           local build + deploy: aggregates services/<svc>/ and www/ skaffold.yaml
+.task/service.yaml      shared per-workload tasks: build, template, lint:deploy
 ```
 
 ## Documentation
@@ -72,4 +87,3 @@ skaffold.yaml           local build + deploy of the services
   [payment-service](deploy/charts/payment-service/README.md),
   [inventory-service](deploy/charts/inventory-service/README.md),
   [shopflow-infra](deploy/local/charts/shopflow-infra/README.md)
-- [TODO.md](TODO.md): open work

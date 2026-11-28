@@ -1,0 +1,46 @@
+# Local inner loop for inventory-service against the kind cluster (task cluster:up). Run from the repo
+# root via `task dev MODULE=inventory-service`, or standalone here with `skaffold dev`.
+# Paths are relative to this directory; `chart` is a symlink to deploy/charts/inventory-service.
+# Keep `deploy.kubeContext: kind-shopflow`: skaffold must never deploy to the current
+# kubectl context (which may be a platform cluster).
+apiVersion: skaffold/v4beta14
+kind: Config
+metadata:
+  name: inventory-service
+build:
+  local:
+    push: false
+    useBuildkit: true
+  artifacts:
+    - image: inventory-service
+      context: .
+      docker:
+        dockerfile: Dockerfile
+        target: develop
+      # `uvicorn --reload` picks up synced .py files; requirements changes need a rebuild.
+      sync:
+        manual:
+          - src: "app/**/*.py"
+            dest: .
+deploy:
+  kubeContext: kind-shopflow
+  # Helm deployer (not render + kubectl): a real release, so `helm test` and `helm list` work.
+  helm:
+    releases:
+      - name: inventory-service
+        chartPath: chart
+        namespace: shopflow
+        skipTests: true
+        valuesFiles:
+          - chart/values.yaml
+          - chart/defaults/values.yaml
+          - chart/local/values.yaml
+        setValueTemplates:
+          image.repository: "{{.IMAGE_REPO_inventory_service}}"
+          image.tag: "{{.IMAGE_TAG_inventory_service}}"
+portForward:
+  - resourceType: service
+    resourceName: inventory-service
+    namespace: shopflow
+    port: 8080
+    localPort: 8083

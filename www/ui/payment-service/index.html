@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payments · ShopFlow</title>
+  <link rel="stylesheet" href="../../styles.css">
+  <!-- Standalone page for this micro frontend alone, the way the shell would mount it. -->
+  <script type="module">
+    import "./index.js";
+    const el = document.createElement("shopflow-payments");
+    // Same gateway prefix the shell passes; ?gateway=<origin> as in the shell.
+    const gateway = (new URLSearchParams(location.search).get("gateway") ?? "").replace(/\/$/, "");
+    el.setAttribute("api-base", gateway + "/payment-service");
+    document.querySelector(".slot-body").replaceChildren(el);
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="../../">ShopFlow</a>
+    <nav aria-label="Sections"><a href="../../">All</a></nav>
+  </header>
+  <main>
+    <section class="slot">
+      <h2>Payments</h2>
+      <div class="slot-body"><p class="muted">Loading…</p></div>
+    </section>
+  </main>
+</body>
+</html>

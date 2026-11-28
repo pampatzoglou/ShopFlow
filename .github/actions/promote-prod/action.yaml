@@ -1,0 +1,94 @@
+name: "Promote to prod"
+description: >-
+  Pin prod in the ArgoCD ApplicationSet to a commit on main: set the prod element's `revision`
+  to that commit and each service's image digest to the image CI built from it
+  (<registry>/<service>:sha-<commit>), then upload the edited file as an artifact. Nothing is
+  committed: a PR with the artifact, once merged, is the prod rollout. The services are the
+  keys of the prod element's `digests`. Needs yq (mikefarah, v4), jq, docker buildx and read
+  access to the registry.
+
+inputs:
+  revision:
+    description: "Full commit sha to promote: prod's charts and images both come from it"
+    required: true
+  registry:
+    description: "Image registry and namespace; images are <registry>/<service>"
+    default: "ghcr.io/pampatzoglou/shopflow"
+  appset:
+    description: "ApplicationSet to edit"
+    default: "deploy/argo/applicationset.yaml"
+  artifact-name:
+    description: "Name of the uploaded artifact"
+    default: "applicationset-prod"
+
+outputs:
+  artifact-id:
+    description: "ID of the uploaded artifact"
+    value: ${{ steps.upload.outputs.artifact-id }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Pin prod revision and digests
+      shell: bash
+      env:
+        REVISION: ${{ inputs.revision }}
+        REGISTRY: ${{ inputs.registry }}
+        APPSET: ${{ inputs.appset }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$*"; exit 1; }
+        case "$REVISION" in
+          *[!0-9a-f]* | "") fail "revision must be a lowercase hex commit sha: $REVISION" ;;
+        esac
+        [ "${#REVISION}" -eq 40 ] || fail "revision must be a full 40-char sha" 
+        [ -f "$APPSET" ] || { echo "::error::missing $APPSET"; exit 1; }
+
+        PROD='(.spec.generators[].matrix.generators[].list.elements[] | select(.env == "prod"))'
+        [ "$(yq "[$PROD] | length" "$APPSET")" -eq 1 ] \
+          || { echo "::error::expected exactly one env: prod element in $APPSET"; exit 1; }
+        services=$(yq "$PROD.digests | keys | .[]" "$APPSET")
+        [ -n "$services" ] || { echo "::error::the prod element has no digests"; exit 1; }
+
+        # Resolve every digest before editing, so a missing image changes nothing. Index digest
+        # when buildx pushed attestations, manifest digest otherwise; either pins the image.
+        declare -A digest
+        missing=""
+        for svc in $services; do
+          ref="$REGISTRY/$svc:sha-$REVISION"
+          if d=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>/dev/null \
+                   | jq -er .digest); then
+            digest[$svc]=$d
+          else
+            missing="$missing $ref"
+          fi
+        done
+        if [ -n "$missing" ]; then
+          fail "no image built from $REVISION for:$missing (was its CI build on main green?)" 
+        fi
+
+        cp "$APPSET" "$RUNNER_TEMP/appset.before.yaml"
+        yq -i "$PROD.revision = strenv(REVISION)" "$APPSET"
+        echo "prod revision -> $REVISION"
+        for svc in $services; do
+          SVC="$svc" DIGEST="${digest[$svc]}" \
+            yq -i "$PROD.digests[strenv(SVC)] = strenv(DIGEST)" "$APPSET"
+          echo "$svc -> ${digest[$svc]}"
+        done
+
+        {
+          echo "### Prod promotion"
+          echo "revision \`$REVISION\`"
+          echo '```diff'
+          diff -u "$RUNNER_TEMP/appset.before.yaml" "$APPSET" || true
+          echo '```'
+          echo "Open a PR with the \`$ARTIFACT_NAME\` artifact; merging it rolls out prod."
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - id: upload
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.appset }}
+        if-no-files-found: error

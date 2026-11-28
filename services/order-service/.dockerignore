@@ -27,3 +27,10 @@ build
 !gradle/wrapper/gradle-wrapper.jar
 
 *.md
+
+# Local dev tooling (chart is a symlink to deploy/charts) — not part of the image
+chart
+skaffold.yaml
+Taskfile.yaml
+# Micro frontend: symlink to www/ui/<svc>, built and shipped with www
+ui

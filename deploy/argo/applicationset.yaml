@@ -3,12 +3,14 @@
 #   order-service-dev   payment-service-dev   inventory-service-dev    → cluster `dev`
 #   order-service-prod  payment-service-prod  inventory-service-prod   → cluster `prod`
 #
-#   dev   chart from git `main`, image ghcr.io/pampatzoglou/shopflow/<app>:main (Always)
-#   prod  chart from a pinned commit, image pinned by digest. Both live in the prod element
-#         below and move together in one PR opened by .github/workflows/release.yaml
-#         (`task promote:prod`); merging that PR is the prod rollout. A service without a
-#         digest fails to render (image.requireDigest in prod/values.yaml) rather than run
-#         a floating tag.
+#   dev   every push to main: chart from git `main`, image
+#         ghcr.io/pampatzoglou/shopflow/<app>:main (Always).
+#   prod  by hand: chart from a pinned commit, image pinned by digest. Both live in the prod
+#         element below and move together. The Promote workflow (.github/workflows/promote.yaml,
+#         run on main) rewrites both for one main commit, with the digests of the images CI
+#         built from it, and uploads this file as the `applicationset-prod` artifact; a PR
+#         with it, once merged, is the prod rollout. A service without a digest fails to
+#         render (image.requireDigest in prod/values.yaml) rather than run a floating tag.
 #
 # Values layering mirrors `task template` plus the env layer:
 #   values.yaml -> defaults/values.yaml -> <env>/values.yaml
@@ -46,7 +48,7 @@ spec:
                 - env: dev
                   cluster: dev
                   revision: main
-                # Written by `task promote:prod`; edit by hand only to roll back.
+                # Written by the Promote workflow (artifact → PR); edit by hand only to roll back.
                 - env: prod
                   cluster: prod
                   revision: 8b7466b6af927a2944fe2cf71295e556d5c76bf6

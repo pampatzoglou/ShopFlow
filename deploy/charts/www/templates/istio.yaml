@@ -1,0 +1,37 @@
+# Explicit paths, not a catch-all `/` prefix: Istio merges every VirtualService on the gateway
+# host in no guaranteed order, and a catch-all could shadow /<service>/, /grafana, /kafka.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  hosts: ["*"]
+  gateways: [{{ .Values.gateway }}]
+  http:
+    - match:
+        - uri: { exact: / }
+        - uri: { exact: /index.html }
+        - uri: { exact: /shell.js }
+        - uri: { exact: /styles.css }
+        - uri: { prefix: /ui/ }
+      route:
+        - destination:
+            host: {{ .Release.Name }}
+            port:
+              number: {{ .Values.port }}
+---
+# The namespace has an Istio default-deny (shopflow-infra): let the ingress gateway in.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account

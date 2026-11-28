@@ -1,0 +1,7 @@
+# Local kind only (skaffold, www/skaffold.yaml); never deployed by ArgoCD.
+image:
+  repository: www
+  tag: latest
+port: 8080
+# <namespace>/<name> of the Istio Gateway (shopflow-infra chart).
+gateway: shopflow/shopflow-gateway

@@ -1,0 +1,87 @@
+version: "3"
+
+# Tasks every deployable gets, identical apart from SERVICE (image, release and chart name) and
+# SERVICE_DIR (its build context, repo-relative; both passed by the include): image
+# build, chart render, and the deploy-side lint (Dockerfile, chart, rendered manifests).
+# Deploying is not here: the root Taskfile's deploy:<workload> / dev:* / undeploy:*. Each
+# services/<svc>/Taskfile.yaml (and www/Taskfile.yaml) includes this flattened with `dir` at the
+# repo root, so the paths below are repo-relative; the root Taskfile reaches them as
+# `task <svc>:build` etc.
+#
+# Vars live here, not in the root Taskfile: an included file's vars take precedence over its
+# includer's, and this file must also work when run from a service directory on its own.
+# Override on the command line as usual (`task order-service:build TAG=dev`).
+
+vars:
+  NAMESPACE: '{{.NAMESPACE | default "shopflow"}}'
+  CHARTS_DIR: '{{.CHARTS_DIR | default "deploy/charts"}}'
+  OUTPUT_DIR: '{{.OUTPUT_DIR | default ".argo"}}'
+  KUBESCAPE_FRAMEWORK: '{{.KUBESCAPE_FRAMEWORK | default "nsa"}}'
+  KUBESCAPE_FAIL_THRESHOLD: '{{.KUBESCAPE_FAIL_THRESHOLD | default "high"}}'
+
+tasks:
+  build:
+    desc: Build the {{.SERVICE}} image (TAG, default latest)
+    requires:
+      vars: [SERVICE, SERVICE_DIR]
+    vars:
+      TAG: '{{.TAG | default "latest"}}'
+    cmds:
+      - docker build -t {{.SERVICE}}:{{.TAG}} ./{{.SERVICE_DIR}}
+
+  template:
+    desc: Render the {{.SERVICE}} Helm chart into {{.OUTPUT_DIR}}/{{.SERVICE}}
+    requires:
+      vars: [SERVICE, SERVICE_DIR]
+    cmds:
+      - rm -rf {{.OUTPUT_DIR}}/{{.SERVICE}}
+      - mkdir -p {{.OUTPUT_DIR}}
+      - task: _helm
+        vars: { MODE: template }
+
+  lint:deploy:
+    desc: Lint the {{.SERVICE}} Dockerfile, chart and rendered manifests (hadolint, helm, kubescape)
+    requires:
+      vars: [SERVICE, SERVICE_DIR]
+    cmds:
+      - hadolint ./{{.SERVICE_DIR}}/Dockerfile
+      - task: _helm
+        vars: { MODE: lint }
+      # kubescape scans rendered manifests, so render first.
+      - task: template
+      - |
+        kubescape scan framework {{.KUBESCAPE_FRAMEWORK}} {{.OUTPUT_DIR}}/{{.SERVICE}} \
+          --severity-threshold {{.KUBESCAPE_FAIL_THRESHOLD}} \
+          $([ -f .kubescape/exceptions.json ] && echo "--exceptions .kubescape/exceptions.json")
+
+  # Shared helm invocation so lint and template always use the same values layering:
+  #   values.yaml -> defaults/values.yaml
+  # Overlays (<chart>/dev|prod/values.yaml for ArgoCD, <chart>/local/values.yaml for skaffold)
+  # are deliberately left out: lint and kubescape gate the shared baseline, and
+  # environment-specific posture is left to in-cluster kubescape (TODO.md).
+  _helm:
+    internal: true
+    silent: true
+    requires:
+      vars: [SERVICE, MODE]
+    vars:
+      CHART_PATH: "{{.CHARTS_DIR}}/{{.SERVICE}}"
+    cmds:
+      - |
+        set -e
+        [ -f "{{.CHART_PATH}}/Chart.yaml" ] || { echo "No Chart.yaml in {{.CHART_PATH}}" >&2; exit 1; }
+        VALUES_ARGS=""
+        # Explicit if, not `[ -f ] && ...`: Task's shell (mvdan/sh) ends a `set -e` script when
+        # a loop's last command fails, i.e. when the last file is missing.
+        for f in "{{.CHART_PATH}}/values.yaml" "{{.CHART_PATH}}/defaults/values.yaml"; do
+          if [ -f "$f" ]; then
+            VALUES_ARGS="$VALUES_ARGS -f $f"
+          fi
+        done
+        if [ "{{.MODE}}" = "lint" ]; then
+          helm lint --strict "{{.CHART_PATH}}" $VALUES_ARGS
+        else
+          helm template {{.SERVICE}} "{{.CHART_PATH}}" $VALUES_ARGS \
+            --namespace {{.NAMESPACE}} \
+            --output-dir {{.OUTPUT_DIR}}
+        fi

@@ -28,6 +28,9 @@
       "deploy": [
         "task deploy"
       ],
+      "deploy:all": [
+        "task deploy:all"
+      ],
       "test": [
         "task test"
       ],

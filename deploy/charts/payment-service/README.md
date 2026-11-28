@@ -15,8 +15,8 @@ The chart is rendered with layered values files; later files override earlier on
 | dev / prod | `dev/values.yaml`, `prod/values.yaml` | ArgoCD (`deploy/argo/applicationset.yaml`) |
 
 ```bash
-task template:payment-service       # values.yaml + defaults → .argo/payment-service/
-task run MODULE=payment-service     # build + deploy to the local kind cluster (adds local/)
+task payment-service:template       # values.yaml + defaults → .argo/payment-service/
+task deploy:payment-service     # build + deploy to the local kind cluster (adds local/)
 helm template payment-service . -n shopflow \
   -f values.yaml -f defaults/values.yaml -f dev/values.yaml
 ```

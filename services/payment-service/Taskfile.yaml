@@ -1,0 +1,41 @@
+version: "3"
+
+# payment-service (TypeScript / Express). Runs here or from the repo root as
+# `task payment-service:<task>`. Shared build/template/lint:deploy come from
+# .task/service.yaml, run from the repo root.
+
+includes:
+  service:
+    taskfile: ../../.task/service.yaml
+    dir: ../..
+    flatten: true
+    vars: { SERVICE: payment-service, SERVICE_DIR: services/payment-service }
+
+tasks:
+  deps:
+    desc: Install payment-service npm dependencies from package-lock.json
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmds:
+      - npm ci --no-audit --no-fund
+
+  test:
+    desc: Run the payment-service unit tests (jest)
+    deps: [deps]
+    cmds:
+      - npm test
+
+  lint:code:
+    desc: Type-check payment-service (tsc --noEmit)
+    deps: [deps]
+    cmds:
+      - npx tsc --noEmit
+
+  lint:
+    desc: Lint payment-service (code + Dockerfile/chart/manifests)
+    deps: [lint:code, lint:deploy]
+
+  clean:
+    desc: Remove payment-service build output and node_modules
+    cmds:
+      - rm -rf dist node_modules

@@ -1,7 +1,9 @@
 # CI for ShopFlow. Jobs install tools via ./.github/actions/setup-tools and call Taskfile
-# tasks, so every step runs the same way locally (`task lint`, `task build:<svc>`, ...).
+# tasks, so every step runs the same way locally (`task lint`, `task deploy:all`, ...).
 #
 #   push (any branch)    lint → build (one job per service)
+#   push to main         … build also pushes :main + :sha-<commit>; ArgoCD rolls :main out to dev.
+#                        Prod is promote.yaml, run by hand.
 #   pull_request → main  e2e: kind cluster + Istio + infra, deploy via skaffold, E2E suite
 #
 # A PR from a branch in this repo gets both: the push run (lint/build) and the PR run (e2e).
@@ -105,7 +107,7 @@ jobs:
           k6: "true"
       # The evaluated entry point: kind cluster, Istio, shopflow-infra umbrella, dashboards,
       # then the services via skaffold.
-      - run: task deploy
+      - run: task deploy:all
       # E2E suite, then the k6 load test, through the Istio ingress gateway (kind maps it to
       # localhost:30080). Failed k6 thresholds fail the job.
       - run: task test

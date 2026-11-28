@@ -1,0 +1,48 @@
+version: "3"
+
+# inventory-service (Python / FastAPI). Runs here or from the repo root as
+# `task inventory-service:<task>`. Shared build/template/lint:deploy come from
+# .task/service.yaml, run from the repo root.
+
+includes:
+  service:
+    taskfile: ../../.task/service.yaml
+    dir: ../..
+    flatten: true
+    vars: { SERVICE: inventory-service, SERVICE_DIR: services/inventory-service }
+
+tasks:
+  deps:
+    desc: Create .venv with the inventory-service runtime and dev requirements
+    sources: [requirements.txt, requirements-dev.txt]
+    # Marker written only after a successful install, so a failed one isn't skipped next run.
+    generates: [.venv/.installed]
+    cmds:
+      - python3 -m venv .venv
+      - >-
+        .venv/bin/pip install --quiet --disable-pip-version-check
+        -r requirements.txt -r requirements-dev.txt
+      - touch .venv/.installed
+
+  test:
+    desc: Run the inventory-service unit tests (pytest)
+    deps: [deps]
+    cmds:
+      - .venv/bin/python -m pytest -v --tb=short -p no:cacheprovider tests
+
+  # Same ruff version and line length as .pre-commit-config.yaml.
+  lint:code:
+    desc: Lint inventory-service (ruff check + format check)
+    deps: [deps]
+    cmds:
+      - .venv/bin/ruff check --line-length=100 app tests
+      - .venv/bin/ruff format --check --line-length=100 app tests
+
+  lint:
+    desc: Lint inventory-service (code + Dockerfile/chart/manifests)
+    deps: [lint:code, lint:deploy]
+
+  clean:
+    desc: Remove the inventory-service virtualenv and caches
+    cmds:
+      - rm -rf .venv .pytest_cache .ruff_cache

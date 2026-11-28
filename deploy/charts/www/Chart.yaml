@@ -1,0 +1,6 @@
+apiVersion: v2
+name: www
+description: ShopFlow web shell for the local kind cluster — nginx serving the shell and micro frontends.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

@@ -7,7 +7,8 @@ that reserve stock and charge the customer, and cancels completed orders with a 
 stock release. This repository holds the three services, their packaging (Dockerfiles, Helm
 charts), the local platform they run on (kind + Istio + one infrastructure umbrella chart),
 the GitOps definition for the `dev` and `prod` clusters, and the CI/CD that builds, tests,
-publishes and promotes them.
+publishes and promotes them. A small web shell (`www/`) shows each service's micro frontend on
+the local kind cluster only.
 
 In scope: everything needed to run and ship the services. Out of scope: provisioning the
 `dev`/`prod` clusters and ArgoCD itself (the ApplicationSet assumes both exist).
@@ -17,6 +18,7 @@ In scope: everything needed to run and ship the services. Out of scope: provisio
 ```mermaid
 graph LR
   client([Client]) -->|":30080"| gw[Istio ingress gateway]
+  gw -->|"/, /ui/ (local only)"| www[www<br/>nginx · shell + micro frontends]
   gw -->|/order-service| order[order-service<br/>Kotlin · Spring Boot]
   gw -->|/payment-service| payment[payment-service<br/>TypeScript · Express]
   gw -->|/inventory-service| inventory[inventory-service<br/>Python · FastAPI]
@@ -44,6 +46,13 @@ reservation and marks it `CANCELLED`.
 
 **inventory-service**: owns the product catalogue and stock in the `inventory` database:
 reservations decrement stock, releases put it back, restocks add to it.
+
+**www** (local kind only): nginx serving a static shell page that loads one micro frontend
+per service from `www/ui/<service>/` (an ES module defining a custom element, listed in the
+page's import map). Each micro frontend calls its own service's API through the gateway,
+from the browser, on the same origin, so there is no CORS and nginx makes no backend calls.
+They are read-only tables today. `/ui/<service>/` opens one on its own page. Never published
+or deployed by ArgoCD.
 
 **Istio ingress gateway**: single entry point. A shared `Gateway` (`shopflow/shopflow-gateway`)
 and one `VirtualService` per backend route by path prefix; the service routes strip the prefix
@@ -93,10 +102,12 @@ order `CANCELLED`. A failure part-way through leaves the order `COMPLETED` and s
 
 ### Local: kind
 
-`task deploy` builds the whole stack on a single-node kind cluster (`kind-shopflow`), in this
+`task deploy:all` builds the whole stack on a single-node kind cluster (`kind-shopflow`), in this
 order: kind (`deploy/local/kind/cluster.yaml`) → Istio via istioctl, sidecar mode with the CNI
 plugin (`deploy/local/istio/istio.yaml`) → the `shopflow-infra` umbrella release → the
-`GrafanaDashboard` resources (`deploy/dashboards/`) → the services via skaffold.
+`GrafanaDashboard` resources (`deploy/dashboards/`) (that much is `task deploy:infra`) → the
+workloads, the three services and `www`, via skaffold (`task deploy`, which on its own is the
+everyday redeploy).
 
 Istio is installed before the umbrella on purpose: pods created before the sidecar injector is
 running get no sidecar. Everything else is the one `shopflow-infra` release:
@@ -122,7 +133,7 @@ graph TB
       ms[metrics-server]
     end
     subgraph sf[shopflow · sidecars]
-      svcs[order / payment / inventory<br/>skaffold]
+      svcs[order / payment / inventory / www<br/>skaffold]
       pg[(PostgreSQL)]
       ui[Kafka UI]
       gf[ShopFlow Grafana]
@@ -149,6 +160,17 @@ own inter-broker TLS, and sidecars race broker startup. Meshed clients reach Kaf
 
 skaffold builds each Dockerfile's `develop` stage and deploys the service charts with the
 `local/values.yaml` overlay (root, writable root filesystem, for file sync and hot reload).
+Each workload has its own `skaffold.yaml` (`services/<service>/`, `www/`); the root one only
+`requires` them, so `-m <name>` selects one. `www`'s chart is a single `values.yaml`, since it
+runs nowhere but kind.
+
+Tasks follow the same split. The root `Taskfile.yaml` owns the cluster and the whole-stack tasks
+(`deploy:all`, `deploy`, `deploy:<workload>`, `dev:*`, `undeploy:*`, `test`), and includes one
+Taskfile per workload as a namespace (`order-service:`, short `order:`, ..., `www:`). Each of
+those holds the language tasks (`test`, `lint:code`) and includes `.task/service.yaml` for
+what every workload shares: `build`, `template` and `lint:deploy` (hadolint,
+`helm lint`, kubescape). Root aggregates (`build`, `lint`, `template`, `test:unit`) fan out
+over them.
 
 ### dev and prod: ArgoCD
 
@@ -158,10 +180,11 @@ cluster registered in ArgoCD under that environment's name.
 
 ```mermaid
 graph LR
-  main[main branch] -->|Release workflow| ghcr[(ghcr.io/pampatzoglou/shopflow/&lt;svc&gt;<br/>:main · :sha-&lt;commit&gt;)]
+  main[main branch] -->|CI build job| ghcr[(ghcr.io/pampatzoglou/shopflow/&lt;svc&gt;<br/>:main · :sha-&lt;commit&gt;)]
   main -->|chart at main| dev[dev cluster]
   ghcr -->|:main, pull Always| dev
-  main -->|Release workflow| pr[promote/prod PR<br/>chart commit + digests]
+  main -->|Promote workflow, by hand| art[applicationset-prod artifact<br/>chart commit + digests]
+  art -->|PR| pr[promote PR]
   pr -->|merge| appset[ApplicationSet prod element]
   appset -->|chart at pinned commit| prod[prod cluster]
   ghcr -->|image@sha256 digest| prod
@@ -172,7 +195,20 @@ graph LR
 | Chart | `main` | pinned commit (`revision` in the prod element) |
 | Image | `<svc>:main`, `pullPolicy: Always` | `<svc>@sha256:…` from the prod element's `digests` |
 | Values | `values.yaml` → `defaults/` → `dev/` | `values.yaml` → `defaults/` → `prod/` |
-| Rollout | every push to `main` that rebuilds | merging the `promote/prod` PR |
+| Rollout | every push to `main` that rebuilds | running Promote, then merging a PR with its artifact |
+
+Every push to `main` reaches dev on its own. To promote to prod, run the **Promote** workflow
+on `main` (Actions → Promote → Run workflow), leaving `revision` empty for the current `main`
+or naming an older `main` commit. It pins the prod element to that commit and to the digests
+of the `:sha-<commit>` images CI built from it, and fails without changing anything if one is
+missing. It commits nothing: the edited ApplicationSet is the run's `applicationset-prod`
+artifact. Open a PR with it:
+
+```bash
+gh workflow run promote.yaml --ref main            # or with -f revision=<sha>
+gh run download <run-id> -n applicationset-prod -D deploy/argo
+git switch -c promote/<short-sha> && git commit -am "chore(prod): promote <short-sha>"
+```
 
 Prod renders only with a digest (`image.requireDigest`), so a service is never run from a
 floating tag. Automated sync does not prune or self-heal. Namespaces are created with Istio
@@ -185,9 +221,9 @@ All workflow logic is Taskfile tasks; jobs install tools with `.github/actions/s
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `default.yaml` | push, any branch | `task lint` → `task build:<svc>` (production stage, one job per service) |
-| | pull request → `main` | `task deploy` + `task test` on a kind cluster in the runner |
-| `release.yaml` | push to `main` (services, charts) / dispatch | detect changed services → `task publish:<svc>` to ghcr → `task promote:prod` → open/refresh the `promote/prod` PR |
+| `default.yaml` | push, any branch | `task lint` → build each service's production stage (one job per service; pushes to ghcr on `main`) |
+| | pull request → `main` | `task deploy:all` + `task test` on a kind cluster in the runner |
+| `promote.yaml` | manual, on `main` | prod pinned to a `main` commit + its images' digests → `applicationset-prod` artifact for a PR |
 | `devbox-update.yaml` | weekly / dispatch | `devbox update` → PR with the new `devbox.lock` |
 
 Dependabot covers the services' dependencies, Dockerfile base images, chart dependencies,

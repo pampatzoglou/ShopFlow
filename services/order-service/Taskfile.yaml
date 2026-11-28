@@ -1,0 +1,33 @@
+version: "3"
+
+# order-service (Kotlin / Spring Boot). Runs here or from the repo root as
+# `task order-service:<task>`. Shared build/template/lint:deploy come from
+# .task/service.yaml, run from the repo root.
+
+includes:
+  service:
+    taskfile: ../../.task/service.yaml
+    dir: ../..
+    flatten: true
+    vars: { SERVICE: order-service, SERVICE_DIR: services/order-service }
+
+tasks:
+  test:
+    desc: Run the order-service unit tests (Gradle, JUnit)
+    cmds:
+      - sh ./gradlew test --console=plain
+
+  # No Kotlin linter is configured yet; compiling main and test sources is the code gate.
+  lint:code:
+    desc: Compile order-service main and test sources
+    cmds:
+      - sh ./gradlew compileKotlin compileTestKotlin --console=plain
+
+  lint:
+    desc: Lint order-service (code + Dockerfile/chart/manifests)
+    deps: [lint:code, lint:deploy]
+
+  clean:
+    desc: Remove order-service build output
+    cmds:
+      - rm -rf build .gradle .kotlin

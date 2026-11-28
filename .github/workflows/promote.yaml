@@ -1,0 +1,61 @@
+# Promote to prod, by hand. Every push to main already reaches the dev cluster through ArgoCD
+# (chart at main, :main images). This pins prod to one main commit: its charts (the prod
+# element's `revision`) and the images CI built from it (each service's :sha-<commit> digest).
+#
+#   Actions → Promote → Run workflow (on main); revision empty = current main
+#
+# The result is the edited ApplicationSet, uploaded as the `applicationset-prod` artifact.
+# Nothing is committed: open a PR with it; merging that PR is the prod rollout.
+name: Promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Commit on main to promote (full sha); empty = current main"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: read      # resolve image digests in ghcr
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote to prod (ApplicationSet artifact)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The ApplicationSet edited is main's current one; only the prod pins change.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0    # to check the revision is on main
+      - id: rev
+        name: Resolve revision
+        env:
+          INPUT: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          rev=$(git rev-parse --verify "${INPUT:-HEAD}^{commit}") \
+            || { echo "::error::not a commit: $INPUT"; exit 1; }
+          git merge-base --is-ancestor "$rev" HEAD \
+            || { echo "::error::$rev is not on main"; exit 1; }
+          echo "sha=$rev" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-tools
+        with:
+          task: "false"
+          yq: "true"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: ./.github/actions/promote-prod
+        with:
+          revision: ${{ steps.rev.outputs.sha }}

@@ -1,0 +1,46 @@
+# Local inner loop for payment-service against the kind cluster (task cluster:up). Run from the repo
+# root via `task dev MODULE=payment-service`, or standalone here with `skaffold dev`.
+# Paths are relative to this directory; `chart` is a symlink to deploy/charts/payment-service.
+# Keep `deploy.kubeContext: kind-shopflow`: skaffold must never deploy to the current
+# kubectl context (which may be a platform cluster).
+apiVersion: skaffold/v4beta14
+kind: Config
+metadata:
+  name: payment-service
+build:
+  local:
+    push: false
+    useBuildkit: true
+  artifacts:
+    - image: payment-service
+      context: .
+      docker:
+        dockerfile: Dockerfile
+        target: develop
+      # `node --watch` restarts on synced .ts files; dependency changes need a rebuild.
+      sync:
+        manual:
+          - src: "src/**/*.ts"
+            dest: .
+deploy:
+  kubeContext: kind-shopflow
+  # Helm deployer (not render + kubectl): a real release, so `helm test` and `helm list` work.
+  helm:
+    releases:
+      - name: payment-service
+        chartPath: chart
+        namespace: shopflow
+        skipTests: true
+        valuesFiles:
+          - chart/values.yaml
+          - chart/defaults/values.yaml
+          - chart/local/values.yaml
+        setValueTemplates:
+          image.repository: "{{.IMAGE_REPO_payment_service}}"
+          image.tag: "{{.IMAGE_TAG_payment_service}}"
+portForward:
+  - resourceType: service
+    resourceName: payment-service
+    namespace: shopflow
+    port: 8080
+    localPort: 8082
