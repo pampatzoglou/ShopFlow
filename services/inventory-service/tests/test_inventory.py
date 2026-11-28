@@ -24,8 +24,9 @@ def mock_pool():
 @pytest.fixture()
 def client():
     """Create a TestClient that skips the real lifespan (no DB init)."""
-    from app.routes.inventory import router
     from fastapi import FastAPI
+
+    from app.routes.inventory import router
 
     test_app = FastAPI()
     test_app.include_router(router)
